@@ -456,7 +456,7 @@ void printSnapshot(int32_t step, int32_t totalSteps, const Snapshot &s)
     {
         const Frame&fr=s.callStack[i];
         cout<<"function name: "<<fr.func_name<<endl;
-        cout<<"";
+        cout<<"arguments: ";
         for(int j=0;j<fr.argc;j++)
         {
             cout<<fr.argv[j].name<<"="<<fr.argv[j].value<<" ";
