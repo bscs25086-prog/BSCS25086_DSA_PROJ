@@ -26,6 +26,8 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
+#include <cstring>
 #include <cstdlib>
 #include <thread>
 #include <mutex>
@@ -163,11 +165,10 @@ bool sendError(int sock, const string &message)
     // Reply format: [status: 1 byte][payload until close][checksum: 4 bytes].
     // For an error: send one byte with value 1, then the message text. 
     char status=1;
-    if(sendAll(sock,&status,1) && sendAll(sock,message.c_str(),message.size()))
-    {
-        return true;
-    }
-    return false;
+    uint32_t sum=5;
+    sum=checksum(sum,&status,1);
+    sum=checksum(sum,message.c_str(),message.size());
+    return sendAll(sock,&status,1)&&sendAll(sock,message.c_str(),message.size())&& sendAll(sock,(char*)&sum,4);
 }
 int createListenSocket(int port)
 { 
@@ -264,7 +265,38 @@ int connectToServerWithWakeup()
 // =============================================================================================
 // PART 2: PASSING THE STRING AND THE REPLY (one client, called by the main thread only)
 // =============================================================================================
-
+bool forwardChecked(int from, int to)
+{
+    uint32_t sum=5;
+    vector<char> held;
+    char buffer[IO_BUFFER_SIZE];
+    ssize_t used;
+    while((used=recv(from,buffer,IO_BUFFER_SIZE,0))>0)
+    {
+        held.insert(held.end(),buffer,buffer+used);
+        if(held.size()>4)
+        {
+            size_t safe=held.size()-4;
+            sum=checksum(sum,&held[0],safe);
+            if(!sendAll(to,&held[0],safe))
+            {
+                return false;
+            }
+            held.erase(held.begin(),held.begin()+safe);
+        }
+    }
+    if(held.size()!=4)
+    {
+        return false;
+    }
+    uint32_t got;
+    memcpy(&got,&held[0],4);
+    if(got!=sum)
+    {
+        return false;
+    }
+    return sendAll(to,&held[0],4);
+}
 
 void relayOneClient(ClientInfo &c)
 {
@@ -283,23 +315,15 @@ void relayOneClient(ClientInfo &c)
         close(c.sock);
         return;
     }
-    char buffer[IO_BUFFER_SIZE];
-    ssize_t temp;
-    while((temp=recv(c.sock,buffer,IO_BUFFER_SIZE,0))>0)
+    if(!forwardChecked(c.sock,serverSock))
     {
-        if(!sendAll(serverSock,buffer,temp))
-        { 
-            break;
-        }
+        sendError(c.sock,"checksum mismatched, upload corrupted!");
+        close(serverSock);
+        close(c.sock);
+        return;
     }
     shutdown(serverSock,SHUT_WR);
-    while((temp=recv(serverSock,buffer,IO_BUFFER_SIZE,0))>0)
-    {
-        if(!sendAll(c.sock,buffer,temp))
-        { 
-            break;
-        }
-    }
+    forwardChecked(serverSock,c.sock);
     close(serverSock);
     close(c.sock);
 }
